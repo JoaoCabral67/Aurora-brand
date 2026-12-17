@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loja</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+</head>
+<body>
+<header>
+  <h1 id="nome-loja"></h1>
+  <button id="abrir">Carrinho (<span id="contador">0</span>)</button>
+</header>
+<main>
+  <p id="status" class="mute">Carregando produtos...</p>
+  <div id="grid" class="grid"></div>
+</main>
+
+<aside id="drawer" aria-label="Carrinho">
+  <div class="head"><strong>Seu carrinho</strong><button class="sec" id="fechar">Fechar</button></div>
+  <div id="itens"></div>
+  <div class="foot">
+    <div><strong>Total: <span id="total"></span></strong></div>
+    <input id="cliente" placeholder="Seu nome (opcional)">
+    <button id="enviar">Enviar pedido no WhatsApp</button>
+    <button class="sec" id="limpar">Esvaziar carrinho</button>
+  </div>
+</aside>
+
+<script>
+document.getElementById("nome-loja").textContent = NOME_LOJA;
+document.title = NOME_LOJA;
+
+let produtos = [];
+let carrinho = JSON.parse(localStorage.getItem("carrinho") || "[]"); // [{id,nome,preco,tamanho,qtd}]
+const $ = (id) => document.getElementById(id);
+
+function salvar() { localStorage.setItem("carrinho", JSON.stringify(carrinho)); renderCarrinho(); }
+
+async function carregar() {
+  const { data, error } = await db.from("produtos").select("*").order("criado_em", { ascending: false });
+  if (error) { $("status").textContent = "Erro ao carregar: " + error.message; return; }
+  produtos = data;
+  $("status").textContent = data.length ? "" : "Nenhum produto cadastrado ainda.";
+  renderProdutos();
+}
+
+function renderProdutos() {
+  const grid = $("grid"); grid.innerHTML = "";
+  produtos.forEach((p) => {
+    const card = document.createElement("div"); card.className = "card";
+    let img;
+    if (p.imagem_url) { img = document.createElement("img"); img.src = p.imagem_url; img.alt = p.nome; img.loading = "lazy"; }
+    else { img = document.createElement("div"); img.className = "ph"; }
+    const info = document.createElement("div"); info.className = "info";
+    const h = document.createElement("h3"); h.textContent = p.nome;
+    const d = document.createElement("div"); d.className = "mute"; d.textContent = p.descricao || "";
+    const pr = document.createElement("div"); pr.className = "preco"; pr.textContent = brl(p.preco);
+    info.append(h, d, pr);
+    let sel = null;
+    const tams = (p.tamanhos || "").split(",").map((t) => t.trim()).filter(Boolean);
+    if (tams.length) {
+      sel = document.createElement("select"); sel.setAttribute("aria-label", "Tamanho");
+      tams.forEach((t) => sel.add(new Option(t, t)));
+      info.append(sel);
+    }
+    const b = document.createElement("button"); b.textContent = "Adicionar ao carrinho";
+    b.onclick = () => adicionar(p, sel ? sel.value : "");
+    info.append(b);
+    card.append(img, info); grid.append(card);
+  });
+}
+
+function adicionar(p, tamanho) {
+  const ex = carrinho.find((i) => i.id === p.id && i.tamanho === tamanho);
+  if (ex) ex.qtd++; else carrinho.push({ id: p.id, nome: p.nome, preco: Number(p.preco), tamanho, qtd: 1 });
+  salvar(); $("drawer").classList.add("open");
+}
+
+function renderCarrinho() {
+  const box = $("itens"); box.innerHTML = "";
+  carrinho.forEach((i, idx) => {
+    const row = document.createElement("div"); row.className = "item";
+    const txt = document.createElement("div");
+    txt.textContent = i.nome + (i.tamanho ? " (" + i.tamanho + ")" : "");
+    const sub = document.createElement("div"); sub.className = "mute"; sub.textContent = brl(i.preco * i.qtd);
+    txt.append(sub);
+    const q = document.createElement("div"); q.className = "qtd";
+    const menos = document.createElement("button"); menos.className = "sec"; menos.textContent = "−"; menos.setAttribute("aria-label", "Diminuir");
+    const mais = document.createElement("button"); mais.className = "sec"; mais.textContent = "+"; mais.setAttribute("aria-label", "Aumentar");
+    const n = document.createElement("span"); n.textContent = " " + i.qtd + " ";
+    menos.onclick = () => { i.qtd--; if (i.qtd <= 0) carrinho.splice(idx, 1); salvar(); };
+    mais.onclick = () => { i.qtd++; salvar(); };
+    q.append(menos, n, mais);
+    row.append(txt, q); box.append(row);
+  });
+  if (!carrinho.length) box.innerHTML = '<p class="mute">Seu carrinho está vazio.</p>';
+  $("total").textContent = brl(carrinho.reduce((s, i) => s + i.preco * i.qtd, 0));
+  $("contador").textContent = carrinho.reduce((s, i) => s + i.qtd, 0);
+}
+
+$("enviar").onclick = () => {
+  if (!carrinho.length) return alert("Seu carrinho está vazio.");
+  const nome = $("cliente").value.trim();
+  let msg = "Olá! Gostaria de fazer este pedido" + (nome ? " (" + nome + ")" : "") + ":\n\n";
+  carrinho.forEach((i) => { msg += `• ${i.qtd}x ${i.nome}${i.tamanho ? " (" + i.tamanho + ")" : ""} - ${brl(i.preco * i.qtd)}\n`; });
+  msg += "\nTotal: " + brl(carrinho.reduce((s, i) => s + i.preco * i.qtd, 0));
+  window.open("https://wa.me/" + WHATSAPP_NUMERO + "?text=" + encodeURIComponent(msg), "_blank");
+};
+$("limpar").onclick = () => { carrinho = []; salvar(); };
+$("abrir").onclick = () => $("drawer").classList.add("open");
+$("fechar").onclick = () => $("drawer").classList.remove("open");
+
+renderCarrinho(); carregar();
+</script>
+</body>
+</html>

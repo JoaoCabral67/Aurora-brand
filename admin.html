@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+</head>
+<body>
+<header><h1>Painel do administrador</h1><button class="sec" id="sair" hidden>Sair</button></header>
+<main>
+  <section id="login" class="form">
+    <h2>Entrar</h2>
+    <input id="email" type="email" placeholder="E-mail" autocomplete="username">
+    <input id="senha" type="password" placeholder="Senha" autocomplete="current-password">
+    <button id="entrar">Entrar</button>
+    <p id="erro-login" class="erro"></p>
+  </section>
+
+  <section id="painel" hidden>
+    <h2>Novo produto</h2>
+    <div class="form">
+      <input id="nome" placeholder="Nome (ex: Vestido midi)">
+      <textarea id="descricao" rows="2" placeholder="Descrição"></textarea>
+      <input id="preco" type="number" step="0.01" min="0" placeholder="Preço (ex: 89.90)">
+      <input id="tamanhos" placeholder="Tamanhos separados por vírgula (ex: P,M,G)">
+      <input id="foto" type="file" accept="image/*">
+      <button id="salvar">Salvar produto</button>
+      <p id="msg" class="mute"></p>
+    </div>
+    <h2>Produtos cadastrados</h2>
+    <div id="lista"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function checarSessao() {
+  const { data } = await db.auth.getSession();
+  const logado = !!data.session;
+  $("login").hidden = logado; $("painel").hidden = !logado; $("sair").hidden = !logado;
+  if (logado) listar();
+}
+
+$("entrar").onclick = async () => {
+  const { error } = await db.auth.signInWithPassword({ email: $("email").value, password: $("senha").value });
+  $("erro-login").textContent = error ? "Não foi possível entrar: " + error.message : "";
+  if (!error) checarSessao();
+};
+$("sair").onclick = async () => { await db.auth.signOut(); checarSessao(); };
+
+$("salvar").onclick = async () => {
+  const nome = $("nome").value.trim(), preco = parseFloat($("preco").value);
+  if (!nome || isNaN(preco)) { $("msg").textContent = "Preencha nome e preço."; return; }
+  $("msg").textContent = "Salvando...";
+  let imagem_url = null;
+  const arq = $("foto").files[0];
+  if (arq) {
+    const caminho = Date.now() + "-" + arq.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const up = await db.storage.from("produtos").upload(caminho, arq);
+    if (up.error) { $("msg").textContent = "Erro na foto: " + up.error.message; return; }
+    imagem_url = db.storage.from("produtos").getPublicUrl(caminho).data.publicUrl;
+  }
+  const { error } = await db.from("produtos").insert({
+    nome, preco, imagem_url,
+    descricao: $("descricao").value.trim(),
+    tamanhos: $("tamanhos").value.trim(),
+  });
+  if (error) { $("msg").textContent = "Erro: " + error.message; return; }
+  ["nome", "descricao", "preco", "tamanhos", "foto"].forEach((i) => ($(i).value = ""));
+  $("msg").textContent = "Produto salvo.";
+  listar();
+};
+
+async function listar() {
+  const { data, error } = await db.from("produtos").select("*").order("criado_em", { ascending: false });
+  const box = $("lista"); box.innerHTML = "";
+  if (error) { box.textContent = error.message; return; }
+  if (!data.length) box.innerHTML = '<p class="mute">Nenhum produto ainda. Use o formulário acima.</p>';
+  data.forEach((p) => {
+    const row = document.createElement("div"); row.className = "row";
+    const img = document.createElement("img"); if (p.imagem_url) { img.src = p.imagem_url; img.alt = p.nome; }
+    const t = document.createElement("div"); t.className = "grow";
+    t.textContent = p.nome + " — " + brl(p.preco) + (p.ativo ? "" : " (oculto)");
+    const vis = document.createElement("button"); vis.className = "sec"; vis.textContent = p.ativo ? "Ocultar" : "Mostrar";
+    vis.onclick = async () => { await db.from("produtos").update({ ativo: !p.ativo }).eq("id", p.id); listar(); };
+    const del = document.createElement("button"); del.className = "sec"; del.textContent = "Apagar";
+    del.onclick = async () => {
+      if (!confirm("Apagar \"" + p.nome + "\"?")) return;
+      await db.from("produtos").delete().eq("id", p.id); listar();
+    };
+    row.append(img, t, vis, del); box.append(row);
+  });
+}
+checarSessao();
+</script>
+</body>
+</html>
